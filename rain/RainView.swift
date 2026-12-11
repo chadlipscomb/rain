@@ -241,10 +241,35 @@ final class RainView: ScreenSaverView {
                                 bundle: Bundle(for: RainView.self),
                                 isPreview: isPreview,
                                 scene: RainOptions.scene,
-                                worldSeed: worldSeed())
+                                worldSeed: worldSeed(),
+                                backdrop: backdrop(for: RainOptions.scene))
         renderer?.clockEnabled = RainOptions.showClock
         renderer?.heavyRain = RainOptions.heavyRain
         renderer?.stillCamera = RainOptions.stillCamera
+        renderer?.backdropDim = Float(RainOptions.backdropDim)
+    }
+
+    /// This run's snapshot of the display, taken once: a renderer rebuilt mid-run (an option
+    /// changed) must not capture the screen saver's own picture.
+    private var screenSnapshot: CGImage?
+    private var screenSnapshotTaken = false
+
+    /// The picture for the Last Screen and Custom Image scenes. Last Screen without a usable
+    /// capture shows the custom image if there is one; with no picture at all the renderer
+    /// falls back to the street.
+    private func backdrop(for scene: RainScene) -> RainBackdrop? {
+        guard scene.isPicture else { return nil }
+        if scene == .screen {
+            if !screenSnapshotTaken {
+                screenSnapshotTaken = true
+                let display = displayID ?? CGMainDisplayID()
+                // the small preview sits inside System Settings: show the whole screen there
+                screenSnapshot = ScreenBackground.capture(display: display, below: isPreview ? nil : window)
+                rainLog.debug("screen snapshot: \(self.screenSnapshot.map { "\($0.width)x\($0.height)" } ?? "none", privacy: .public)")
+            }
+            if let screenSnapshot { return .image(screenSnapshot) }
+        }
+        return RainOptions.customImage.map { .file($0) }
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
@@ -252,6 +277,8 @@ final class RainView: ScreenSaverView {
         halted = true
         renderer = nil
         runSeed = nil
+        screenSnapshot = nil
+        screenSnapshotTaken = false
     }
 
     private func applyOptionsChange(_ key: String) {
@@ -264,7 +291,9 @@ final class RainView: ScreenSaverView {
             renderer?.heavyRain = RainOptions.heavyRain
         case RainOptionKey.stillCamera:
             renderer?.stillCamera = RainOptions.stillCamera
-        case RainOptionKey.scene, RainOptionKey.differentViews:
+        case RainOptionKey.backdropDim:
+            renderer?.backdropDim = Float(RainOptions.backdropDim)
+        case RainOptionKey.scene, RainOptionKey.differentViews, RainOptionKey.customImage:
             // These change which world is built, so the next frame starts a new renderer.
             // (This process's own change arrives here too: the sheet doesn't rebuild anything itself.)
             guard renderer != nil else { return }

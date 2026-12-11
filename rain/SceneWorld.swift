@@ -13,11 +13,18 @@ import Foundation
 import simd
 
 enum RainScene: String, CaseIterable {
-    case street, river, tokyo, towers, landing, airport, traffic, christmas
+    /// `screen` and `custom` put a picture behind the glass (see ScreenBackground.swift);
+    /// the rest are built in and procedural.
+    case screen, custom, street, river, tokyo, towers, landing, airport, traffic, christmas
+
+    /// A picture rather than a procedural world: the last screen contents or a chosen image.
+    var isPicture: Bool { self == .screen || self == .custom }
 
     /// Localised name; "Tokyo" is the same in every language.
     var title: String {
         switch self {
+        case .screen: return "Last Screen"
+        case .custom: return "Custom Image"
         case .street: return RainStrings.street
         case .river:  return RainStrings.river
         case .tokyo:  return "Tokyo"
@@ -36,7 +43,7 @@ enum RainScene: String, CaseIterable {
     /// Shader id and blur weights for the shape layer: (kind, sharp, soft, haze).
     var shaderParams: SIMD4<Float> {
         switch self {
-        case .street: return SIMD4(0, 0, 0, 0)
+        case .screen, .custom, .street: return SIMD4(0, 0, 0, 0)   // a picture is drawn as the street's photo
         case .river:  return SIMD4(1, 0.20, 0.90, 0.15)
         case .tokyo:  return SIMD4(2, 0.75, 0.45, 0.35)
         case .towers: return SIMD4(3, 0.85, 0.22, 0.07)
@@ -89,6 +96,15 @@ extension SceneWorld {
 
 extension BokehField: SceneWorld {
     func writeLights(into p: UnsafeMutablePointer<GPUBokeh>, capacity: Int) -> Int { write(into: p, capacity: capacity) }
+    func writeShapes(into p: UnsafeMutablePointer<GPUShape>, capacity: Int) -> Int { 0 }
+}
+
+/// Nothing in front of a picture background: no street lights over the user's own screen.
+final class EmptyWorld: SceneWorld {
+    var sceneParams: SIMD4<Float> { .zero }
+    var keepClockCornerClear = false
+    func update(dt: Float, aspect: Float) {}
+    func writeLights(into p: UnsafeMutablePointer<GPUBokeh>, capacity: Int) -> Int { 0 }
     func writeShapes(into p: UnsafeMutablePointer<GPUShape>, capacity: Int) -> Int { 0 }
 }
 

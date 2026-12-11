@@ -11,6 +11,7 @@
 
 import AppKit
 import ScreenSaver
+import UniformTypeIdentifiers
 import notify
 import os
 
@@ -22,6 +23,12 @@ enum RainOptionKey {
     static let differentViews = "DifferentViews"
     static let powerSaving = "PowerSaving"
     static let stillCamera = "StillCamera"
+    /// Path of the picture for the Custom Image scene (a copy in the host's container).
+    static let customImage = "CustomImage"
+    /// The chosen picture's original file name, for the Options sheet.
+    static let customImageName = "CustomImageName"
+    /// How much the picture behind the glass is dimmed (0 … 0.9).
+    static let backdropDim = "BackdropDim"
 }
 
 /// System Settings may host the options sheet in a different `legacyScreenSaver`
@@ -31,7 +38,8 @@ enum RainOptionKey {
 enum RainOptionNotification {
     static let prefix = "com.mariuszostrowski.Rain.options."
     static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
-                       RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera]
+                       RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
+                       RainOptionKey.customImage, RainOptionKey.backdropDim]
     static func name(for key: String) -> String { prefix + key }
 }
 
@@ -46,8 +54,9 @@ enum RainOptions {
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
         let d = ScreenSaverDefaults(forModuleWithName: id)
-        d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false,
-                                differentViewsKey: false, powerSavingKey: true, stillCameraKey: false])
+        d?.register(defaults: [showClockKey: false, sceneKey: RainScene.screen.rawValue, heavyRainKey: false,
+                                differentViewsKey: false, powerSavingKey: true, stillCameraKey: false,
+                                RainOptionKey.backdropDim: defaultBackdropDim])
         return d
     }
 
@@ -115,8 +124,46 @@ enum RainOptions {
         }
     }
 
+    /// A lit desktop is much brighter than a street at night, so it starts a little dimmed.
+    static let defaultBackdropDim = 0.25
+    static let maxBackdropDim = 0.9
+
+    /// How much the Last Screen / Custom Image picture is dimmed: 0 (as it is) … 0.9.
+    static var backdropDim: Double {
+        get { min(max(defaults?.double(forKey: RainOptionKey.backdropDim) ?? defaultBackdropDim, 0), maxBackdropDim) }
+        set {
+            guard let d = defaults else { return }
+            d.set(min(max(newValue, 0), maxBackdropDim), forKey: RainOptionKey.backdropDim)
+            d.synchronize()
+            broadcast(RainOptionKey.backdropDim)
+        }
+    }
+
+    /// The picture for the Custom Image scene, if one was chosen and is still there.
+    static var customImage: URL? {
+        guard let path = defaults?.string(forKey: RainOptionKey.customImage), !path.isEmpty,
+              FileManager.default.isReadableFile(atPath: path) else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    /// The chosen picture's own file name (the stored copy is renamed).
+    static var customImageName: String? {
+        guard customImage != nil else { return nil }
+        return defaults?.string(forKey: RainOptionKey.customImageName)
+    }
+
+    /// Takes a picture the user picked: copies it into the host's container and remembers it.
+    static func setCustomImage(_ source: URL) {
+        guard let d = defaults else { return }
+        let stored = ScreenBackground.adopt(source)
+        d.set(stored.path, forKey: RainOptionKey.customImage)
+        d.set(source.lastPathComponent, forKey: RainOptionKey.customImageName)
+        d.synchronize()
+        broadcast(RainOptionKey.customImage)
+    }
+
     static var scene: RainScene {
-        get { RainScene(rawValue: defaults?.string(forKey: sceneKey) ?? "") ?? .street }
+        get { RainScene(rawValue: defaults?.string(forKey: sceneKey) ?? "") ?? .screen }
         set {
             guard let d = defaults else { return }
             d.set(newValue.rawValue, forKey: sceneKey)
@@ -301,6 +348,16 @@ final class RainOptionsSheet: NSObject {
     private let powerToggle = NSSwitch()
     private let stillToggle = NSSwitch()
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let imageName = NSTextField(labelWithString: "")
+    private let dimSlider = NSSlider(value: 0, minValue: 0, maxValue: RainOptions.maxBackdropDim, target: nil, action: nil)
+    private let dimValue = NSTextField(labelWithString: "")
+    private let dimLabel = NSTextField(labelWithString: "Dim background")
+    /// A live, small copy of the screen saver: every option shows its effect as it is changed.
+    private let preview = RainView(frame: NSRect(x: 0, y: 0, width: 300, height: 169), isPreview: true)
+    private let accessNote = NSTextField(wrappingLabelWithString: "")
+    private let accessButton = NSButton(title: "Allow…", target: nil, action: nil)
+    private var accessRow: NSStackView?
+    private var accessRequested = false
     var onClockChange: (Bool) -> Void = { _ in }
     var onHeavyRainChange: (Bool) -> Void = { _ in }
     var onPowerSavingChange: (Bool) -> Void = { _ in }
@@ -336,6 +393,74 @@ final class RainOptionsSheet: NSObject {
             return r
         }
         let sceneRow = row(RainStrings.scene, scenes)
+
+        // Custom Image: the chosen picture's name and a button to pick another
+        imageName.textColor = .secondaryLabelColor
+        imageName.lineBreakMode = .byTruncatingMiddle
+        imageName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageName.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
+        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseImage(_:)))
+        choose.bezelStyle = .push
+        let picker = NSStackView(views: [imageName, choose])
+        picker.orientation = .horizontal
+        picker.spacing = 8
+        let imageRow = row("Custom image", picker)
+
+        // how dark the picture behind the glass is (Last Screen and Custom Image)
+        dimSlider.target = self
+        dimSlider.action = #selector(dimChanged(_:))
+        dimSlider.isContinuous = true
+        dimSlider.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        dimValue.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        dimValue.textColor = .secondaryLabelColor
+        dimValue.alignment = .right
+        dimValue.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        let dimControl = NSStackView(views: [dimSlider, dimValue])
+        dimControl.orientation = .horizontal
+        dimControl.spacing = 6
+        dimLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let dimRow = NSStackView(views: [dimLabel, NSView(), dimControl])
+        dimRow.orientation = .horizontal
+        dimRow.distribution = .fill
+        dimRow.alignment = .centerY
+
+        // live preview: the saver itself, small. It follows the options through the same
+        // notifications as the real one.
+        let previewBox = NSView()
+        previewBox.wantsLayer = true
+        previewBox.layer?.cornerRadius = 8
+        previewBox.layer?.masksToBounds = true
+        previewBox.layer?.backgroundColor = NSColor.black.cgColor
+        previewBox.heightAnchor.constraint(equalTo: previewBox.widthAnchor, multiplier: 9.0 / 16.0).isActive = true
+        if let preview {
+            preview.translatesAutoresizingMaskIntoConstraints = false
+            previewBox.addSubview(preview)
+            NSLayoutConstraint.activate([
+                preview.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor),
+                preview.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor),
+                preview.topAnchor.constraint(equalTo: previewBox.topAnchor),
+                preview.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor),
+            ])
+            preview.startAnimation()
+        }
+
+        // Last Screen: without the Screen Recording permission macOS shows the saver the
+        // desktop picture only, so say so and offer to ask for it
+        accessNote.stringValue = "Last Screen shows only the desktop picture until Screen Recording is allowed."
+        accessNote.font = .systemFont(ofSize: 11)
+        accessNote.textColor = .secondaryLabelColor
+        accessNote.preferredMaxLayoutWidth = 210
+        accessButton.target = self
+        accessButton.action = #selector(allowScreenAccess(_:))
+        accessButton.bezelStyle = .push
+        accessButton.controlSize = .small
+        accessButton.setContentHuggingPriority(.required, for: .horizontal)
+        let access = NSStackView(views: [accessNote, accessButton])
+        access.orientation = .horizontal
+        access.alignment = .centerY
+        access.spacing = 10
+        accessRow = access
+        updatePictureRows()
         let clockRow = row(RainStrings.showClock, toggle)
         heavyToggle.state = RainOptions.heavyRain ? .on : .off
         heavyToggle.target = self
@@ -376,16 +501,18 @@ final class RainOptionsSheet: NSObject {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let stack = NSStackView(views: [title, link, separator, sceneRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
+        let stack = NSStackView(views: [title, link, separator, previewBox, sceneRow, access, imageRow, dimRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
         stack.setCustomSpacing(2, after: title)
         stack.setCustomSpacing(14, after: link)
         stack.setCustomSpacing(16, after: separator)
+        stack.setCustomSpacing(10, after: sceneRow)
+        stack.detachesHiddenViews = true
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, sceneRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
+        for v in [separator, previewBox, sceneRow, access, imageRow, dimRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -420,6 +547,60 @@ final class RainOptionsSheet: NSObject {
         powerToggle.state = RainOptions.powerSaving ? .on : .off
         stillToggle.state = RainOptions.stillCamera ? .on : .off
         scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
+        updatePictureRows()
+    }
+
+    /// The chosen picture's name, and the Screen Recording hint while it applies.
+    private func updatePictureRows() {
+        imageName.stringValue = RainOptions.customImageName ?? "None"
+        imageName.toolTip = RainOptions.customImageName
+        // dimming applies to the pictures only, not to the built-in scenes
+        let picture = RainOptions.scene.isPicture
+        dimSlider.isEnabled = picture
+        dimLabel.textColor = picture ? .labelColor : .disabledControlTextColor
+        dimSlider.doubleValue = RainOptions.backdropDim
+        dimValue.stringValue = "\(Int((RainOptions.backdropDim * 100).rounded())) %"
+        accessRow?.isHidden = RainOptions.scene != .screen || ScreenBackground.hasPermission
+        fitWindow()
+    }
+
+    private func fitWindow() {
+        guard let content = window.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        let size = content.fittingSize
+        guard size.height > 1 else { return }                 // not laid out yet (still in init)
+        window.setContentSize(NSSize(width: max(size.width, 340), height: max(size.height, 150)))
+    }
+
+    @objc private func dimChanged(_ sender: NSSlider) {
+        let value = (sender.doubleValue * 20).rounded() / 20          // 5 % steps
+        guard abs(value - RainOptions.backdropDim) > 0.001 else { return }
+        RainOptions.backdropDim = value
+        dimValue.stringValue = "\(Int((value * 100).rounded())) %"
+    }
+
+    @objc private func chooseImage(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        RainOptions.setCustomImage(url)
+        // picking a picture is asking to see it
+        if RainOptions.scene != .custom { RainOptions.scene = .custom }
+        refresh()
+    }
+
+    /// First click: the system's own prompt. After that the prompt never returns, so open
+    /// the Screen Recording list in Privacy & Security instead.
+    @objc private func allowScreenAccess(_ sender: Any?) {
+        if !accessRequested {
+            accessRequested = true
+            if ScreenBackground.requestPermission() { updatePictureRows() }
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func heavyToggled(_ sender: NSSwitch) {
@@ -455,6 +636,7 @@ final class RainOptionsSheet: NSObject {
         let i = max(0, sender.indexOfSelectedItem)
         let scene = RainScene.allCases[min(i, RainScene.allCases.count - 1)]
         RainOptions.scene = scene
+        updatePictureRows()
     }
 
     @objc private func close(_ sender: Any?) {
@@ -473,6 +655,7 @@ final class RainOptionsSheet: NSObject {
     /// gives the preview a dead host window, and Options shows nothing until it is relaunched.
     func dismiss() {
         isDismissed = true
+        preview?.stopAnimation()
         if let parent = window.sheetParent {
             parent.endSheet(window)
         } else if let parent = NSApp.windows.first(where: { $0.attachedSheet === window }) {

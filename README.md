@@ -4,6 +4,8 @@
 
 Rain is a native macOS screen saver. Drops run down a misted window pane while the night behind it, a street, a river, a neon-soaked corner of Tokyo, a forest of skyscrapers, a runway where jets come in to land, a floodlit airport apron, a traffic jam seen from the driver's seat or a snowy old town square with a big Christmas tree, is a blur of headlights, lamps, windows and neon. It runs in real time in Metal. Nothing is pre-rendered and no video is looped, so it never shows the same thing twice.
 
+> **This fork** puts your own screen behind the glass. The default scene is **Last Screen**: whatever the display was showing when the screen saver took over, seen through the rain. There is also a **Custom Image** scene with a picture chooser, a **Dim background** slider and a live preview in **Options…**. The eight built-in scenes are still there. See [Your own screen](#your-own-screen).
+
 ### Do you want the Windows version?
 Go to wards999 repository - https://github.com/wards999/rain-windows
 
@@ -151,6 +153,19 @@ Differences from an Xcode build:
 - The Command Line Tools have no Metal compiler, so `Shaders.metal` ships as source and is compiled the first time the screen saver starts (once per process). This adds a moment to that first start.
 - The bundle is ad-hoc signed, which is fine on your own Mac. If macOS refuses to open it, right-click `Rain.saver` in Finder and choose **Open** once.
 
+## Your own screen
+
+**Last Screen** (the default scene) takes one snapshot of each display at the moment the screen saver starts, from underneath its own window, and uses it as the world behind the pane. Each display shows its own contents.
+
+- macOS only lets the screen saver see other apps' windows if **legacyScreenSaver** is allowed under **System Settings → Privacy & Security → Screen & System Audio Recording**. Without that, the snapshot is the desktop picture alone. While the permission is missing, Options shows a hint with an **Allow…** button that asks for it.
+- If no snapshot can be taken, Last Screen shows the custom image if one is set, and otherwise the Street scene.
+
+**Custom Image** shows a picture of your choice. Click **Choose…** in Options; the picture is copied into the screen saver's own container, so the original can be moved or deleted afterwards.
+
+**Dim background** darkens the picture behind the glass for both of these scenes, from 0 % (as it is) to 90 %. A lit desktop is much brighter than a street at night, so it starts at 25 %. The mist is also a little thinner over a picture, so a bright window does not turn the pane white.
+
+The small **preview** at the top of Options is the screen saver itself, running live: it follows the scene, the picture and the dimming as you change them.
+
 ## Your own street
 
 By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport, Traffic and Christmas Tree are always procedural.
@@ -190,6 +205,7 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats
 | `ChristmasWorld.swift` | Christmas Tree: the square, the tree, the lanterns and garlands, and the twinkling bulbs |
 | `NeonClock.swift` | The neon clock sign and its flicker |
 | `PowerState.swift` | Battery, Low Power Mode and weak-GPU detection for energy saving |
+| `ScreenBackground.swift` | Last Screen snapshot, Screen Recording permission, storage of the custom image |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |
 | `Shaders.metal` | Everything you actually see |
 

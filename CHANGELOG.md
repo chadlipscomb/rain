@@ -1,5 +1,13 @@
 # Changelog
 
+## Fork: your own screen behind the glass
+
+- New default scene, **Last Screen**: a snapshot of what each display showed when the screen saver took over.
+- New scene, **Custom Image**, with a picture chooser in Options.
+- **Dim background** slider (0–90 %, 25 % by default) for both picture scenes.
+- A live preview of the screen saver at the top of the Options sheet.
+- Options offers to ask for the Screen Recording permission, which macOS requires before the snapshot can include other apps' windows.
+
 ## 2.0
 
 ### New scene: Christmas Tree

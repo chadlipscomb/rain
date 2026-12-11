@@ -13,6 +13,7 @@
 //
 
 import Foundation
+import ImageIO
 import Metal
 import MetalKit
 import MetalPerformanceShaders
@@ -68,6 +69,13 @@ final class RainRenderer {
     private let photo: MTLTexture
     private let hasPhoto: Bool
     private let photoAspect: Float
+    private let photoExposure: Float
+    private let pictureLoaded: Bool
+
+    /// How much the Last Screen / Custom Image picture is dimmed: 0 as it is … 0.9 nearly black
+    /// (see RainOptions). The built-in scenes are not affected.
+    var backdropDim: Float = 0
+    private let fogStrength: Float
     private let scaler: MPSImageBilinearScale
     private let dropBuffers: [MTLBuffer]
     private let bokehBuffers: [MTLBuffer]
@@ -120,6 +128,12 @@ final class RainRenderer {
         didSet { if time == 0 { drift = stillCamera ? 0 : 1 } }   // set before the first frame: start at rest
     }
 
+    /// The dim setting as a gain on the picture. The scene is linear light, so the setting is
+    /// taken through the display curve: 50 % then looks half as bright, not three quarters.
+    private var pictureGain: Float {
+        pictureLoaded ? pow(1 - min(max(backdropDim, 0), 0.9), 2.2) : 1
+    }
+
     /// Heavier rain: more drops landing on the glass, a denser curtain of rain
     /// outside and more rings on the river (off by default, see RainOptions).
     var heavyRain = false {
@@ -137,7 +151,10 @@ final class RainRenderer {
     private static let glassShift: Float = 0.030    // the pane with its drops (nearest)
 
     /// `worldSeed`: shared by all displays of one activation, so they show the same scene.
-    init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, scene: RainScene, worldSeed: UInt64? = nil) {
+    /// `backdrop`: the picture for the Last Screen and Custom Image scenes. If it is missing
+    /// or cannot be loaded, those scenes fall back to the procedural street.
+    init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, scene: RainScene, worldSeed: UInt64? = nil,
+          backdrop: RainBackdrop? = nil) {
         guard let device = layer.device ?? MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         layer.device = device
@@ -182,7 +199,16 @@ final class RainRenderer {
 
         // own photos replace the procedural street only
         let seed64 = worldSeed ?? (UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1)
-        let loaded = scene == .street ? Self.loadPhoto(device: device, bundle: bundle, seed: seed64) : nil
+        let loaded: MTLTexture?
+        var pictureLoaded = false
+        if scene.isPicture, let picture = backdrop.flatMap({ Self.loadBackdrop($0, device: device) }) {
+            loaded = picture
+            pictureLoaded = true
+        } else if scene == .street || scene.isPicture {
+            loaded = Self.loadPhoto(device: device, bundle: bundle, seed: seed64)
+        } else {
+            loaded = nil
+        }
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device),
               let blankTexture = Self.placeholderTexture(device: device) else { return nil }
 
@@ -204,6 +230,12 @@ final class RainRenderer {
         self.clock = NeonClock(device: device, seed: seed64 &* 0x2545_F491_4F6C_DD1D)
         self.hasPhoto = loaded != nil
         self.photoAspect = Float(photoTexture.width) / Float(max(photoTexture.height, 1))
+        // night photos of a street are dimmed a little; the user's own picture is shown as it is
+        self.photoExposure = pictureLoaded ? 1.0 : 0.8
+        self.pictureLoaded = pictureLoaded
+        // a desktop is far brighter and busier than a street at night: thinner mist keeps it
+        // recognisable instead of washing out to a white pane
+        self.fogStrength = pictureLoaded ? 0.8 : 1.0
         self.scaler = MPSImageBilinearScale(device: device)
         self.dropBuffers = dbs
         self.bokehBuffers = bbs
@@ -213,6 +245,9 @@ final class RainRenderer {
                                          detail: isPreview ? 0.6 : (PowerState.isWeakGPU(device) ? 0.75 : 1.0))
         self.scene = scene
         switch scene {
+        case .screen, .custom:
+            // a picture stands on its own; without one, these scenes are the street
+            self.world = pictureLoaded ? EmptyWorld() : BokehField(seed: seed64 &* 2_654_435_761)
         case .street: self.world = BokehField(seed: seed64 &* 2_654_435_761)
         case .river:  self.world = RiverWorld(seed: seed64 &* 2_654_435_761)
         case .tokyo:  self.world = TokyoWorld(seed: seed64 &* 2_654_435_761)
@@ -274,8 +309,9 @@ final class RainRenderer {
         var u = RainUniforms(
             a: SIMD4(aspect, time, dt, needsFogInit ? 1 : 0),
             b: SIMD4(Float(width), Float(height), Float(waterTex.width), Float(waterTex.height)),
-            c: SIMD4(photoAspect, hasPhoto ? 1 : 0, 0.8, 0.11),
-            d: SIMD4(16.0, 7.0, 1.0, seed),
+            c: SIMD4(photoAspect, hasPhoto ? 1 : 0,
+                     photoExposure * pictureGain, 0.11),
+            d: SIMD4(16.0, 7.0, fogStrength, seed),
             e: world.sceneParams,
             f: .zero,
             k: .zero,
@@ -574,6 +610,39 @@ final class RainRenderer {
             }
         }
         return nil
+    }
+
+    /// The Last Screen snapshot or the Custom Image, as an sRGB texture with mipmaps.
+    private static func loadBackdrop(_ backdrop: RainBackdrop, device: MTLDevice) -> MTLTexture? {
+        let loader = MTKTextureLoader(device: device)
+        let options: [MTKTextureLoader.Option: Any] = [
+            .SRGB: true,
+            .generateMipmaps: true,
+            .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue),
+            .textureStorageMode: NSNumber(value: MTLStorageMode.private.rawValue)
+        ]
+        do {
+            switch backdrop {
+            case .image(let image):
+                return try loader.newTexture(cgImage: image, options: options)
+            case .file(let url):
+                // decoded through ImageIO, so the photo's orientation is applied and a huge
+                // picture is brought down to a size the GPU is happy with
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageAlways: true,
+                          kCGImageSourceCreateThumbnailWithTransform: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 4096,
+                      ] as CFDictionary) else {
+                    NSLog("RainGlass: cannot read \(url.lastPathComponent)")
+                    return nil
+                }
+                return try loader.newTexture(cgImage: image, options: options)
+            }
+        } catch {
+            NSLog("RainGlass: cannot load the background picture: \(error)")
+            return nil
+        }
     }
 
     private static func placeholderTexture(device: MTLDevice) -> MTLTexture? {
