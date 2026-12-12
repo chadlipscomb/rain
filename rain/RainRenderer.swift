@@ -32,6 +32,7 @@ struct RainUniforms {
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic), shape-layer weights: sharp, soft, haze
+    var n: SIMD4<Float> // time of day: daylight, dusk, picture backdrop, -
 }
 
 struct GPUDrop {
@@ -75,6 +76,10 @@ final class RainRenderer {
     /// How much the Last Screen / Custom Image picture is dimmed: 0 as it is … 0.9 nearly black
     /// (see RainOptions). The built-in scenes are not affected.
     var backdropDim: Float = 0
+    /// Auto follows the real clock; Day and Night hold one light.
+    var timeOfDay: RainTimeOfDay = .auto
+    /// The light actually shown; it eases towards the target so a switch fades instead of cutting.
+    private var light: Daylight.Level?
     private let fogStrength: Float
     private let scaler: MPSImageBilinearScale
     private let dropBuffers: [MTLBuffer]
@@ -317,7 +322,15 @@ final class RainRenderer {
             k: .zero,
             g: .zero,
             h: .zero,
-            m: scene.shaderParams)
+            m: scene.shaderParams,
+            n: .zero)
+        let target = Daylight.level(for: timeOfDay)
+        var shown = light ?? target
+        let ease = min(1, dt * 1.6)
+        shown.day += (target.day - shown.day) * ease
+        shown.dusk += (target.dusk - shown.dusk) * ease
+        light = shown
+        u.n = SIMD4(shown.day, shown.dusk, pictureLoaded ? 1 : 0, 0)
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
         let lights = -cam * Self.bokehShift

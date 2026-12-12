@@ -29,6 +29,8 @@ enum RainOptionKey {
     static let customImageName = "CustomImageName"
     /// How much the picture behind the glass is dimmed (0 … 0.9).
     static let backdropDim = "BackdropDim"
+    /// 0 follows the real clock, 1 day, 2 night.
+    static let timeOfDay = "TimeOfDay"
 }
 
 /// System Settings may host the options sheet in a different `legacyScreenSaver`
@@ -39,7 +41,7 @@ enum RainOptionNotification {
     static let prefix = "com.chadlipscomb.Rainscreen.options."
     static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
                        RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
-                       RainOptionKey.customImage, RainOptionKey.backdropDim]
+                       RainOptionKey.customImage, RainOptionKey.backdropDim, RainOptionKey.timeOfDay]
     static func name(for key: String) -> String { prefix + key }
 }
 
@@ -65,10 +67,55 @@ enum RainOptions {
     /// after the options sheet in another process has written new ones.
     static func refresh() {
         _ = defaults?.synchronize()
+        importShared()
     }
 
     private static func broadcast(_ key: String) {
+        exportShared()
         notify_post(RainOptionNotification.name(for: key))
+    }
+
+    // MARK: Options shared by the menu bar app
+
+    /// Set by Rainscreen Wallpaper: every change it makes is also written to a small file
+    /// that the screen saver picks up, so the menu bar app's Options control both. The
+    /// screen saver host is sandboxed with its own preferences, which the app cannot
+    /// write; but the host may read files anywhere, so the hand-over is a file in the
+    /// real home folder. The newest change wins: options set in System Settings afterwards
+    /// stay until the app changes something again.
+    static var sharesWithScreenSaver = false
+
+    private static let sharedStampKey = "SharedStamp"
+    private static let sharedKeys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
+                                     RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
+                                     RainOptionKey.customImage, RainOptionKey.customImageName,
+                                     RainOptionKey.backdropDim, RainOptionKey.timeOfDay]
+
+    /// The real home folder: inside the sandbox `NSHomeDirectory()` is the container.
+    private static var sharedFile: URL? {
+        guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: dir))
+            .appendingPathComponent("Library/Application Support/Rainscreen/shared-options.plist")
+    }
+
+    /// Writes all options to the shared file (the menu bar app only).
+    static func exportShared() {
+        guard sharesWithScreenSaver, let d = defaults, let file = sharedFile else { return }
+        var out: [String: Any] = [sharedStampKey: Date().timeIntervalSince1970]
+        for key in sharedKeys { if let v = d.object(forKey: key) { out[key] = v } }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        (out as NSDictionary).write(to: file, atomically: true)
+    }
+
+    /// Takes over the shared file's options if they are newer than the last ones taken (the screen saver only).
+    private static func importShared() {
+        guard !sharesWithScreenSaver, let d = defaults, let file = sharedFile,
+              let shared = NSDictionary(contentsOf: file) as? [String: Any],
+              let stamp = shared[sharedStampKey] as? Double, stamp > d.double(forKey: sharedStampKey) else { return }
+        for key in sharedKeys { if let v = shared[key] { d.set(v, forKey: key) } }
+        d.set(stamp, forKey: sharedStampKey)
+        d.synchronize()
+        rainLog.info("took over the options shared by Rainscreen Wallpaper")
     }
 
     static var showClock: Bool {
@@ -136,6 +183,17 @@ enum RainOptions {
             d.set(min(max(newValue, 0), maxBackdropDim), forKey: RainOptionKey.backdropDim)
             d.synchronize()
             broadcast(RainOptionKey.backdropDim)
+        }
+    }
+
+    /// The light behind the glass: Auto (0, the default) follows the real clock.
+    static var timeOfDay: RainTimeOfDay {
+        get { RainTimeOfDay(rawValue: defaults?.integer(forKey: RainOptionKey.timeOfDay) ?? 0) ?? .auto }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue.rawValue, forKey: RainOptionKey.timeOfDay)
+            d.synchronize()
+            broadcast(RainOptionKey.timeOfDay)
         }
     }
 
@@ -344,6 +402,7 @@ final class RainOptionsSheet: NSObject {
     let window: NSWindow
     private let toggle = NSSwitch()
     private let heavyToggle = NSSwitch()
+    private let timeControl = NSSegmentedControl(labels: ["Auto", "Day", "Night"], trackingMode: .selectOne, target: nil, action: nil)
     private let viewsToggle = NSSwitch()
     private let powerToggle = NSSwitch()
     private let stillToggle = NSSwitch()
@@ -357,7 +416,7 @@ final class RainOptionsSheet: NSObject {
     private let accessNote = NSTextField(wrappingLabelWithString: "")
     private let accessButton = NSButton(title: "Allow…", target: nil, action: nil)
     private var accessRow: NSStackView?
-    private var accessRequested = false
+    private var accessTimer: Timer?
     var onClockChange: (Bool) -> Void = { _ in }
     var onHeavyRainChange: (Bool) -> Void = { _ in }
     var onPowerSavingChange: (Bool) -> Void = { _ in }
@@ -462,6 +521,12 @@ final class RainOptionsSheet: NSObject {
         accessRow = access
         updatePictureRows()
         let clockRow = row(RainStrings.showClock, toggle)
+        timeControl.selectedSegment = RainOptions.timeOfDay.rawValue
+        timeControl.target = self
+        timeControl.action = #selector(timeChanged(_:))
+        timeControl.controlSize = .small
+        let timeRow = row("Time of day", timeControl)
+
         heavyToggle.state = RainOptions.heavyRain ? .on : .off
         heavyToggle.target = self
         heavyToggle.action = #selector(heavyToggled(_:))
@@ -501,7 +566,7 @@ final class RainOptionsSheet: NSObject {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let stack = NSStackView(views: [title, link, separator, previewBox, sceneRow, access, imageRow, dimRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
+        let stack = NSStackView(views: [title, link, separator, previewBox, sceneRow, access, imageRow, dimRow, timeRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -512,7 +577,7 @@ final class RainOptionsSheet: NSObject {
         stack.detachesHiddenViews = true
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, previewBox, sceneRow, access, imageRow, dimRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
+        for v in [separator, previewBox, sceneRow, access, imageRow, dimRow, timeRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -560,7 +625,7 @@ final class RainOptionsSheet: NSObject {
         dimLabel.textColor = picture ? .labelColor : .disabledControlTextColor
         dimSlider.doubleValue = RainOptions.backdropDim
         dimValue.stringValue = "\(Int((RainOptions.backdropDim * 100).rounded())) %"
-        accessRow?.isHidden = RainOptions.scene != .screen || ScreenBackground.hasPermission
+        accessRow?.isHidden = RainOptions.scene != .screen || ScreenBackground.hasPermission || RainView.usesDesktopPicture
         fitWindow()
     }
 
@@ -592,15 +657,34 @@ final class RainOptionsSheet: NSObject {
         refresh()
     }
 
-    /// First click: the system's own prompt. After that the prompt never returns, so open
-    /// the Screen Recording list in Privacy & Security instead.
+    /// Asks macOS for Screen Recording access, which also adds the host to the list in
+    /// Privacy & Security. Inside the sandboxed screen saver host the system prompt often
+    /// never appears, so the list itself is opened on every click, and the row is
+    /// re-checked for a while so it goes away once the switch is on.
     @objc private func allowScreenAccess(_ sender: Any?) {
-        if !accessRequested {
-            accessRequested = true
-            if ScreenBackground.requestPermission() { updatePictureRows() }
-        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
+        let granted = ScreenBackground.requestPermission()
+        rainLog.info("screen recording request: granted=\(granted, privacy: .public)")
+        if granted { updatePictureRows(); return }
+        accessNote.stringValue = "Turn on legacyScreenSaver under Screen & System Audio Recording, then start the screen saver again."
+        fitWindow()
+        for link in ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture",
+                     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"] {
+            if let url = URL(string: link), NSWorkspace.shared.open(url) { break }
         }
+        accessTimer?.invalidate()
+        var checks = 0
+        accessTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            checks += 1
+            guard checks < 150, !ScreenBackground.hasPermission else {
+                timer.invalidate()
+                self?.updatePictureRows()
+                return
+            }
+        }
+    }
+
+    @objc private func timeChanged(_ sender: NSSegmentedControl) {
+        RainOptions.timeOfDay = RainTimeOfDay(rawValue: sender.selectedSegment) ?? .auto
     }
 
     @objc private func heavyToggled(_ sender: NSSwitch) {
@@ -655,6 +739,7 @@ final class RainOptionsSheet: NSObject {
     /// gives the preview a dead host window, and Options shows nothing until it is relaunched.
     func dismiss() {
         isDismissed = true
+        accessTimer?.invalidate()
         preview?.stopAnimation()
         if let parent = window.sheetParent {
             parent.endSheet(window)

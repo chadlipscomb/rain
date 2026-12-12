@@ -56,6 +56,10 @@ final class RainView: ScreenSaverView {
         (window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 
+    /// Set by Rainscreen Wallpaper: the view is the wallpaper, so "Last Screen" is the desktop
+    /// picture itself, read from its file. No snapshot, and no Screen Recording permission.
+    static var usesDesktopPicture = false
+
     private let metalLayer = CAMetalLayer()
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
@@ -249,6 +253,7 @@ final class RainView: ScreenSaverView {
         renderer?.heavyRain = RainOptions.heavyRain
         renderer?.stillCamera = RainOptions.stillCamera
         renderer?.backdropDim = Float(RainOptions.backdropDim)
+        renderer?.timeOfDay = RainOptions.timeOfDay
     }
 
     /// This run's snapshot of the display, taken once: a renderer rebuilt mid-run (an option
@@ -261,6 +266,14 @@ final class RainView: ScreenSaverView {
     /// falls back to the street.
     private func backdrop(for scene: RainScene) -> RainBackdrop? {
         guard scene.isPicture else { return nil }
+        if scene == .screen, Self.usesDesktopPicture, let screen = window?.screen ?? NSScreen.main,
+           let url = NSWorkspace.shared.desktopImageURL(for: screen),
+           FileManager.default.isReadableFile(atPath: url.path) {
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), !isFolder.boolValue {
+                return .file(url)
+            }
+        }
         if scene == .screen {
             if !screenSnapshotTaken {
                 screenSnapshotTaken = true
@@ -295,6 +308,8 @@ final class RainView: ScreenSaverView {
             renderer?.stillCamera = RainOptions.stillCamera
         case RainOptionKey.backdropDim:
             renderer?.backdropDim = Float(RainOptions.backdropDim)
+        case RainOptionKey.timeOfDay:
+            renderer?.timeOfDay = RainOptions.timeOfDay
         case RainOptionKey.scene, RainOptionKey.differentViews, RainOptionKey.customImage:
             // These change which world is built, so the next frame starts a new renderer.
             // (This process's own change arrives here too: the sheet doesn't rebuild anything itself.)

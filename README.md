@@ -153,6 +153,21 @@ Differences from an Xcode build:
 - The Command Line Tools have no Metal compiler, so `Shaders.metal` ships as source and is compiled the first time the screen saver starts (once per process). This adds a moment to that first start.
 - The bundle is ad-hoc signed, which is fine on your own Mac. If macOS refuses to open it, right-click `Rainscreen.saver` in Finder and choose **Open** once.
 
+## Live wallpaper
+
+`./build.sh` also builds **Rainscreen Wallpaper.app** (`./build.sh install` copies it to `~/Applications`). It runs the same rain behind your desktop icons on every display and lives in the menu bar as a raindrop:
+
+- **Hide Rain / Show Rain**, **New Rain** and **Options…** for the wallpaper. Its Last Screen scene is your desktop picture, read from its file, so it needs no Screen Recording permission.
+- **Start Screen Saver** and **Screen Saver Settings…**.
+- **Use These Options for the Screen Saver** (on by default): whatever you set in the app's Options is taken over by the screen saver as well. The newest change wins, so options set in System Settings afterwards stay until you change something in the app again.
+- **Open at Login**.
+
+Nothing is drawn for a display whose desktop is completely covered, for example by a full-screen app.
+
+## Time of day
+
+**Time of day** in Options is **Auto** by default: the light behind the glass follows the real clock, with an overcast day, a warm dusk and dawn, and night as the scenes were painted. **Day** and **Night** hold one light. A screen saver cannot ask where you are, so sunrise and sunset are worked out from the date and the clock for a mid latitude; they land within the hour of the real ones in most places.
+
 ## Your own screen
 
 **Last Screen** (the default scene) takes one snapshot of each display at the moment the screen saver starts, from underneath its own window, and uses it as the world behind the pane. Each display shows its own contents.

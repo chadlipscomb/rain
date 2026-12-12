@@ -2,6 +2,10 @@
 
 ## Fork: your own screen behind the glass
 
+- **Time of day.** The light behind the glass follows the real clock: an overcast day, a warm dusk and dawn, night as before. The built-in scenes fade their lamps under a daylight sky; Last Screen and Custom Image darken and cool at night. **Time of day** in Options switches between Auto, Day and Night. The sun's height is worked out from the clock and date for a mid latitude, since a screen saver cannot ask for the location.
+- **Rainscreen Wallpaper**, a menu bar app that runs the same rain as a live wallpaper, behind the desktop icons, on every display. Last Screen there is the desktop picture itself, read from its file, so no Screen Recording permission is needed. The menu (a raindrop) hides and shows the rain, opens Options, starts the screen saver and opens its settings. With **Use These Options for the Screen Saver** (on by default) the app's options are handed to the screen saver too, which avoids the Options sheet in System Settings altogether.
+- **Allow…** now opens the Screen Recording list in Privacy & Security on every click; the system's own prompt often never appears inside the screen saver host.
+
 - The fork is now **Rainscreen 1.0** (`Rainscreen.saver`, `com.chadlipscomb.Rainscreen.screensaver`). It used to share the name, bundle ID and Objective-C class name of the original, so an installed Rain (for example in `/Library/Screen Savers`) shadowed it: System Settings kept showing the original and its options.
 
 - New default scene, **Last Screen**: a snapshot of what each display showed when the screen saver took over.

@@ -21,6 +21,7 @@ struct Uniforms {
     float4 g; // neon clock region: x, y, width, height (glass units)
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Christmas), shape-layer weights: sharp, soft, haze
+    float4 n; // time of day: daylight (0 night … 1 day), dusk (peaks at sunrise/sunset), picture backdrop, -
 };
 struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
 struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
@@ -356,6 +357,16 @@ float3 neonClock(float2 gs, constant Uniforms& U,
     return lit * U.h.x + off;
 }
 
+// An overcast, rainy sky by day: pale overhead, hazy at the horizon, darker ground below it.
+float3 daySky(float2 g, float t, float dusk) {
+    float3 sky = mix(float3(0.30, 0.35, 0.42), float3(0.46, 0.48, 0.50), smoothstep(0.0, 0.55, g.y));
+    sky *= 0.72 + 0.56 * fbm(float2(g.x * 1.3 + t * 0.006, g.y * 3.0), 4);       // slow cloud
+    sky *= mix(1.0, 0.42, smoothstep(0.56, 0.95, g.y));                           // wet ground
+    float glow = exp(-abs(g.y - 0.55) * 5.0);
+    sky *= 0.85;
+    return mix(sky, sky * float3(1.5, 0.82, 0.5) + float3(0.10, 0.035, 0.0) * glow, dusk);
+}
+
 fragment float4 sceneFragment(FSOut in [[stage_in]],
                               constant Uniforms& U [[buffer(0)]],
                               texture2d<float> photo [[texture(0)]],
@@ -398,6 +409,18 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         col = christmasBackground(g, t, U.e);
     }
 
+    // time of day
+    float day = U.n.x;
+    float dusk = U.n.y;
+    if (U.n.z > 0.5) {
+        // a picture (Last Screen, Custom Image) is taken as daylight: night darkens and cools it
+        col *= mix(float3(0.22, 0.27, 0.40), float3(1.0), day);
+        col *= mix(float3(1.0), float3(1.12, 0.86, 0.66), dusk);
+    } else {
+        // the built-in scenes are painted at night: day fades their glow under an overcast sky
+        col = col * mix(1.0, 0.3, day) + daySky(g, t, dusk) * day;
+    }
+
     // neon tubes, panels and reflection streaks, out of focus at three radii
     if (inMirror) {
         // the cars behind us, dark against the street in the mirror (a little softer than the street ahead)
@@ -407,6 +430,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         float3 soft = softA.rgb;
         float3 layer = shapesSharp.sample(s, in.uv).rgb * U.m.y + soft * U.m.z
                      + shapesHaze.sample(s, in.uv).rgb * U.m.w;
+        layer *= mix(1.0, 0.45, day);                    // lamps and neon are weak in daylight
         if (kind < 1.5) {
             float hz = U.e.x;
             float water = smoothstep(hz, hz + 0.01, g.y);
@@ -417,7 +441,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         if (kind > 2.5 && kind < 3.5) {
             // building silhouettes (alpha of the facade layer) hide the sky and the city behind them
             float cover = saturate(shapesSharp.sample(s, in.uv).a);
-            col = mix(col, float3(0.002, 0.003, 0.005), cover);
+            col = mix(col, float3(0.002, 0.003, 0.005) + float3(0.045, 0.05, 0.058) * day, cover);
         }
         if (kind > 6.5) {
             // Christmas: tenements, lantern posts and the tree hide the sky and the snow behind them

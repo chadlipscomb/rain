@@ -59,6 +59,43 @@ PLIST
 codesign --force --sign - build/$NAME.saver
 echo "Built build/$NAME.saver"
 
+# The same view as a live wallpaper: a small menu bar app (see wallpaper/main.swift).
+APP_NAME="$NAME Wallpaper"
+APP="build/$APP_NAME.app/Contents"
+mkdir -p "$APP/MacOS" "$APP/Resources"
+for arch in arm64 x86_64; do
+  swiftc -O -swift-version 5 -target $arch-apple-macos$MIN_OS -module-name ${NAME}Wallpaper \
+    -o build/wallpaper-$arch rain/*.swift wallpaper/main.swift \
+    -framework ScreenSaver -framework Metal -framework QuartzCore -framework AppKit -framework ServiceManagement
+done
+lipo -create build/wallpaper-arm64 build/wallpaper-x86_64 -output "$APP/MacOS/$APP_NAME"
+rm build/wallpaper-arm64 build/wallpaper-x86_64
+cp rain/Shaders.metal "$APP/Resources/"
+for f in rain/background*.{jpg,jpeg,heic,png}(N); do cp "$f" "$APP/Resources/"; done
+cat > "$APP/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+  <key>CFBundleExecutable</key><string>$APP_NAME</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID%.screensaver}.wallpaper</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_OS</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>$COPYRIGHT</string>
+</dict>
+</plist>
+PLIST
+codesign --force --sign - "build/$APP_NAME.app"
+echo "Built build/$APP_NAME.app"
+
 if [[ "${1:-}" == install ]]; then
   rm -rf "$HOME/Library/Screen Savers/$NAME.saver"
   cp -R build/$NAME.saver "$HOME/Library/Screen Savers/"
@@ -66,4 +103,8 @@ if [[ "${1:-}" == install ]]; then
   # macOS keeps the previous build loaded in its screen saver engine; restart it (it comes back on demand)
   killall legacyScreenSaver 2>/dev/null && echo "Restarted legacyScreenSaver" || true
   echo "Quit and reopen System Settings if it is open."
+  mkdir -p "$HOME/Applications"
+  rm -rf "$HOME/Applications/$APP_NAME.app"
+  cp -R "build/$APP_NAME.app" "$HOME/Applications/"
+  echo "Installed $HOME/Applications/$APP_NAME.app"
 fi
