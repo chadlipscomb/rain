@@ -11,7 +11,9 @@ import Metal
 import notify
 import os
 
-@objc(RainView)
+// The Objective-C name must differ from the original Rain's `RainView`: both savers can be
+// loaded into the same legacyScreenSaver process, and the first class registered would win.
+@objc(RainscreenView)
 final class RainView: ScreenSaverView {
 
     /// legacyScreenSaver creates a new view on every activation without releasing

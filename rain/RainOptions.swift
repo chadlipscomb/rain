@@ -36,7 +36,7 @@ enum RainOptionKey {
 /// other, and sandboxed apps cannot post distributed notifications, so changes are
 /// announced with Darwin notifications and the receiver reloads the preferences.
 enum RainOptionNotification {
-    static let prefix = "com.mariuszostrowski.Rain.options."
+    static let prefix = "com.chadlipscomb.Rainscreen.options."
     static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
                        RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
                        RainOptionKey.customImage, RainOptionKey.backdropDim]
@@ -52,7 +52,7 @@ enum RainOptions {
     private static let stillCameraKey = RainOptionKey.stillCamera
 
     private static var defaults: ScreenSaverDefaults? {
-        let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
+        let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rainscreen"
         let d = ScreenSaverDefaults(forModuleWithName: id)
         d?.register(defaults: [showClockKey: false, sceneKey: RainScene.screen.rawValue, heavyRainKey: false,
                                 differentViewsKey: false, powerSavingKey: true, stillCameraKey: false,
@@ -334,8 +334,8 @@ enum RainStrings {
     static var stillCamera: String { entry.6 }
 }
 
-/// Diagnostics: `log stream --predicate 'subsystem == "com.mariuszostrowski.Rain"' --level debug`
-let rainLog = Logger(subsystem: "com.mariuszostrowski.Rain", category: "options")
+/// Diagnostics: `log stream --predicate 'subsystem == "com.chadlipscomb.Rainscreen"' --level debug`
+let rainLog = Logger(subsystem: "com.chadlipscomb.Rainscreen", category: "options")
 
 // MARK: - Options sheet
 
@@ -487,7 +487,7 @@ final class RainOptionsSheet: NSObject {
 
         // header: name and version, the project page, then a hairline above the options
         let version = Bundle(for: RainView.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        let title = NSTextField(labelWithString: version.isEmpty ? "Rain" : "Rain \(version)")
+        let title = NSTextField(labelWithString: version.isEmpty ? "Rainscreen" : "Rainscreen \(version)")
         title.font = .systemFont(ofSize: 20, weight: .semibold)
 
         let link = NSButton(title: "", target: self, action: #selector(openProjectPage(_:)))
@@ -532,7 +532,7 @@ final class RainOptionsSheet: NSObject {
         window.setContentSize(NSSize(width: max(size.width, 340), height: max(size.height, 150)))
     }
 
-    private static let projectURL = URL(string: "https://mariuszostrowski.com/rain")!
+    private static let projectURL = URL(string: "https://github.com/chadlipscomb/rain")!
 
     @objc private func openProjectPage(_ sender: Any?) {
         NSWorkspace.shared.open(Self.projectURL)

@@ -2,6 +2,8 @@
 
 ## Fork: your own screen behind the glass
 
+- The fork is now **Rainscreen 1.0** (`Rainscreen.saver`, `com.chadlipscomb.Rainscreen.screensaver`). It used to share the name, bundle ID and Objective-C class name of the original, so an installed Rain (for example in `/Library/Screen Savers`) shadowed it: System Settings kept showing the original and its options.
+
 - New default scene, **Last Screen**: a snapshot of what each display showed when the screen saver took over.
 - New scene, **Custom Image**, with a picture chooser in Options.
 - **Dim background** slider (0–90 %, 25 % by default) for both picture scenes.

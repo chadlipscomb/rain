@@ -4,7 +4,7 @@
 
 Rain is a native macOS screen saver. Drops run down a misted window pane while the night behind it, a street, a river, a neon-soaked corner of Tokyo, a forest of skyscrapers, a runway where jets come in to land, a floodlit airport apron, a traffic jam seen from the driver's seat or a snowy old town square with a big Christmas tree, is a blur of headlights, lamps, windows and neon. It runs in real time in Metal. Nothing is pre-rendered and no video is looped, so it never shows the same thing twice.
 
-> **This fork** puts your own screen behind the glass. The default scene is **Last Screen**: whatever the display was showing when the screen saver took over, seen through the rain. There is also a **Custom Image** scene with a picture chooser, a **Dim background** slider and a live preview in **Options…**. The eight built-in scenes are still there. See [Your own screen](#your-own-screen).
+> **This fork is Rainscreen.** It installs as `Rainscreen.saver` with its own bundle ID, class names and version numbers (starting at 1.0, based on Rain 2.0), so it sits next to the original Rain in System Settings instead of fighting it for the same slot. It puts your own screen behind the glass. The default scene is **Last Screen**: whatever the display was showing when the screen saver took over, seen through the rain. There is also a **Custom Image** scene with a picture chooser, a **Dim background** slider and a live preview in **Options…**. The eight built-in scenes are still there. See [Your own screen](#your-own-screen).
 
 ### Do you want the Windows version?
 Go to wards999 repository - https://github.com/wards999/rain-windows
@@ -132,8 +132,8 @@ What's new in each version: see [CHANGELOG.md](CHANGELOG.md).
 ## Building & installing
 
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
-2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
-3. Choose **Rain** in **System Settings → Screen Saver**.
+2. **Product → Show Build Folder in Finder**, then double-click `Rainscreen.saver`.
+3. Choose **Rainscreen** in **System Settings → Screen Saver**.
 4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or Christmas Tree) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
@@ -143,15 +143,15 @@ When reinstalling a new build, first remove the old one (right-click it in Syste
 If you only have the Command Line Tools (`xcode-select --install`), build from Terminal instead:
 
 ```sh
-./build.sh            # builds build/Rain.saver (universal: Apple silicon + Intel)
+./build.sh            # builds build/Rainscreen.saver (universal: Apple silicon + Intel)
 ./build.sh install    # also copies it to ~/Library/Screen Savers and restarts legacyScreenSaver
 ```
 
-Then choose **Rain** in **System Settings → Screen Saver**. `install` also restarts `legacyScreenSaver`, so macOS loads the new build; if System Settings is open, quit and reopen it.
+Then choose **Rainscreen** in **System Settings → Screen Saver**. `install` also restarts `legacyScreenSaver`, so macOS loads the new build; if System Settings is open, quit and reopen it.
 
 Differences from an Xcode build:
 - The Command Line Tools have no Metal compiler, so `Shaders.metal` ships as source and is compiled the first time the screen saver starts (once per process). This adds a moment to that first start.
-- The bundle is ad-hoc signed, which is fine on your own Mac. If macOS refuses to open it, right-click `Rain.saver` in Finder and choose **Open** once.
+- The bundle is ad-hoc signed, which is fine on your own Mac. If macOS refuses to open it, right-click `Rainscreen.saver` in Finder and choose **Open** once.
 
 ## Your own screen
 
