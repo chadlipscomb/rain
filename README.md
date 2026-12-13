@@ -136,7 +136,7 @@ What's new in each version: see [CHANGELOG.md](CHANGELOG.md).
 3. Choose **Rainscreen** in **System Settings → Screen Saver**.
 4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or Christmas Tree) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
 
-When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
+Never copy a new build over an installed one: overwriting the binary in place invalidates its code signature, and macOS then kills whatever loads it (black preview, "Extension process Wallpaper exited"). When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
 ### Without Xcode (Command Line Tools only)
 
@@ -159,7 +159,9 @@ Differences from an Xcode build:
 
 - **Hide Rain / Show Rain**, **New Rain** and **Options…** for the wallpaper. Its Last Screen scene is your desktop picture, read from its file, so it needs no Screen Recording permission.
 - **Start Screen Saver** and **Screen Saver Settings…**.
-- **Use These Options for the Screen Saver** (on by default): whatever you set in the app's Options is taken over by the screen saver as well. The newest change wins, so options set in System Settings afterwards stay until you change something in the app again.
+- **Use These Options for the Screen Saver** (on by default): each option you change in the app is taken over by the screen saver as well. The newest change wins, and options you never touch in the app keep their System Settings values.
+- **Show My Screen in the Screen Saver**: macOS does not let a screen saver record the screen, so on its own **Last Screen** shows the desktop picture. With this on (and Screen Recording allowed for Rainscreen Wallpaper), the app keeps a recent snapshot of every display while the Mac sits idle, in `~/Library/Application Support/Rainscreen`, and the screen saver uses it. Turning it off deletes the snapshots.
+- If System Settings cannot show the screen saver's **Options** (it happens after the Screen Saver panel is closed and opened again), the screen saver opens the app's Options instead.
 - **Open at Login**.
 
 Nothing is drawn for a display whose desktop is completely covered, for example by a full-screen app.
@@ -172,7 +174,7 @@ Nothing is drawn for a display whose desktop is completely covered, for example 
 
 **Last Screen** (the default scene) takes one snapshot of each display at the moment the screen saver starts, from underneath its own window, and uses it as the world behind the pane. Each display shows its own contents.
 
-- macOS only lets the screen saver see other apps' windows if **legacyScreenSaver** is allowed under **System Settings → Privacy & Security → Screen & System Audio Recording**. Without that, the snapshot is the desktop picture alone. While the permission is missing, Options shows a hint with an **Allow…** button that asks for it.
+- macOS does not let the screen saver itself record the screen, and there is no switch for it in Privacy & Security. On its own it shows the desktop picture. For what was really on screen, run **Rainscreen Wallpaper** and turn on **Show My Screen in the Screen Saver** (see Live wallpaper above).
 - If no snapshot can be taken, Last Screen shows the custom image if one is set, and otherwise the Street scene.
 
 **Custom Image** shows a picture of your choice. Click **Choose…** in Options; the picture is copied into the screen saver's own container, so the original can be moved or deleted afterwards.

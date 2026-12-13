@@ -88,6 +88,11 @@ cat > "$APP/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>$MIN_OS</string>
   <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>${BUNDLE_ID%.screensaver}.wallpaper</string>
+    <key>CFBundleURLSchemes</key><array><string>rainscreen</string></array>
+  </dict></array>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>$COPYRIGHT</string>
 </dict>
@@ -106,5 +111,7 @@ if [[ "${1:-}" == install ]]; then
   mkdir -p "$HOME/Applications"
   rm -rf "$HOME/Applications/$APP_NAME.app"
   cp -R "build/$APP_NAME.app" "$HOME/Applications/"
+  # so that rainscreen://options (the screen saver's way to reach the app) finds it before its first launch
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HOME/Applications/$APP_NAME.app"
   echo "Installed $HOME/Applications/$APP_NAME.app"
 fi

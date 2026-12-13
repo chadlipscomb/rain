@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import ImageIO
 import CoreGraphics
 
 /// Where the renderer gets the picture behind the glass from.
@@ -75,6 +76,63 @@ enum ScreenBackground {
             brightest = max(brightest, px[i], px[i + 1], px[i + 2])
         }
         return brightest < 6
+    }
+
+    // MARK: - Snapshots handed over by the menu bar app
+
+    // The screen saver host is sandboxed and macOS never lets it record the screen: its
+    // request does not even reach the permission system. Rainscreen Wallpaper is an ordinary
+    // app that can be allowed to, so it keeps a recent snapshot of every display in a folder
+    // the host may read, and the screen saver uses that for Last Screen.
+
+    /// The real home folder: inside the sandbox `NSHomeDirectory()` is the container.
+    static var sharedDirectory: URL? {
+        guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: dir))
+            .appendingPathComponent("Library/Application Support/Rainscreen", isDirectory: true)
+    }
+
+    private static func sharedSnapshotFile(for display: CGDirectDisplayID) -> URL? {
+        sharedDirectory?.appendingPathComponent("last-screen-\(display).jpg")
+    }
+
+    /// A snapshot the menu bar app left for this display, unless it is stale.
+    static func sharedSnapshot(for display: CGDirectDisplayID, maxAge: TimeInterval = 6 * 3600) -> URL? {
+        guard let file = sharedSnapshotFile(for: display),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let date = attrs[.modificationDate] as? Date, -date.timeIntervalSinceNow < maxAge else { return nil }
+        return file
+    }
+
+    /// Captures every display and leaves the pictures for the screen saver (the menu bar app only).
+    static func writeSharedSnapshots() {
+        guard let createImage, let dir = sharedDirectory else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for screen in NSScreen.screens {
+            guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+                  let file = sharedSnapshotFile(for: id),
+                  let image = createImage(CGDisplayBounds(id), onScreenOnly, 0, nominalResolution)?.takeRetainedValue(),
+                  !isBlank(image),
+                  let dest = CGImageDestinationCreateWithURL(file as CFURL, "public.jpeg" as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+            CGImageDestinationFinalize(dest)
+        }
+    }
+
+    /// Removes the snapshots (sharing was turned off).
+    static func removeSharedSnapshots() {
+        guard let dir = sharedDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for f in files where f.lastPathComponent.hasPrefix("last-screen-") { try? FileManager.default.removeItem(at: f) }
+    }
+
+    /// The desktop picture's file for a screen, when it is a plain readable image.
+    static func desktopPicture(for screen: NSScreen?) -> URL? {
+        guard let screen = screen ?? NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), !isFolder.boolValue,
+              FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        return url
     }
 
     // MARK: - Custom image

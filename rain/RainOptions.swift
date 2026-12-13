@@ -71,7 +71,7 @@ enum RainOptions {
     }
 
     private static func broadcast(_ key: String) {
-        exportShared()
+        exportShared(key)
         notify_post(RainOptionNotification.name(for: key))
     }
 
@@ -85,7 +85,7 @@ enum RainOptions {
     /// stay until the app changes something again.
     static var sharesWithScreenSaver = false
 
-    private static let sharedStampKey = "SharedStamp"
+    private static let sharedStampSuffix = ".SharedStamp"
     private static let sharedKeys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
                                      RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera,
                                      RainOptionKey.customImage, RainOptionKey.customImageName,
@@ -98,24 +98,38 @@ enum RainOptions {
             .appendingPathComponent("Library/Application Support/Rainscreen/shared-options.plist")
     }
 
-    /// Writes all options to the shared file (the menu bar app only).
-    static func exportShared() {
+    /// Notes one changed option in the shared file, with the time of the change (the menu
+    /// bar app only). Options the app never touched are not in the file, so they stay as
+    /// they were set in System Settings.
+    static func exportShared(_ key: String) {
         guard sharesWithScreenSaver, let d = defaults, let file = sharedFile else { return }
-        var out: [String: Any] = [sharedStampKey: Date().timeIntervalSince1970]
-        for key in sharedKeys { if let v = d.object(forKey: key) { out[key] = v } }
+        var out = (NSDictionary(contentsOf: file) as? [String: Any]) ?? [:]
+        let keys = key == RainOptionKey.customImage ? [key, RainOptionKey.customImageName] : [key]
+        for k in keys {
+            guard let v = d.object(forKey: k) else { continue }
+            out[k] = v
+            out[k + sharedStampSuffix] = Date().timeIntervalSince1970
+        }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         (out as NSDictionary).write(to: file, atomically: true)
     }
 
-    /// Takes over the shared file's options if they are newer than the last ones taken (the screen saver only).
+    /// Takes over each shared option that changed after the last time it was taken (the screen saver only).
     private static func importShared() {
         guard !sharesWithScreenSaver, let d = defaults, let file = sharedFile,
-              let shared = NSDictionary(contentsOf: file) as? [String: Any],
-              let stamp = shared[sharedStampKey] as? Double, stamp > d.double(forKey: sharedStampKey) else { return }
-        for key in sharedKeys { if let v = shared[key] { d.set(v, forKey: key) } }
-        d.set(stamp, forKey: sharedStampKey)
-        d.synchronize()
-        rainLog.info("took over the options shared by Rainscreen Wallpaper")
+              let shared = NSDictionary(contentsOf: file) as? [String: Any] else { return }
+        var took = false
+        for key in sharedKeys {
+            guard let v = shared[key], let stamp = shared[key + sharedStampSuffix] as? Double,
+                  stamp > d.double(forKey: key + sharedStampSuffix) else { continue }
+            d.set(v, forKey: key)
+            d.set(stamp, forKey: key + sharedStampSuffix)
+            took = true
+        }
+        if took {
+            d.synchronize()
+            rainLog.info("took over options shared by Rainscreen Wallpaper")
+        }
     }
 
     static var showClock: Bool {
@@ -505,7 +519,8 @@ final class RainOptionsSheet: NSObject {
 
         // Last Screen: without the Screen Recording permission macOS shows the saver the
         // desktop picture only, so say so and offer to ask for it
-        accessNote.stringValue = "Last Screen shows only the desktop picture until Screen Recording is allowed."
+        accessNote.stringValue = RainView.usesDesktopPicture ? "" : "macOS does not let a screen saver record the screen, so Last Screen shows the desktop picture. For your real screen, run Rainscreen Wallpaper and turn on “Show My Screen in the Screen Saver” in its menu."
+        accessButton.isHidden = true
         accessNote.font = .systemFont(ofSize: 11)
         accessNote.textColor = .secondaryLabelColor
         accessNote.preferredMaxLayoutWidth = 210
@@ -625,7 +640,7 @@ final class RainOptionsSheet: NSObject {
         dimLabel.textColor = picture ? .labelColor : .disabledControlTextColor
         dimSlider.doubleValue = RainOptions.backdropDim
         dimValue.stringValue = "\(Int((RainOptions.backdropDim * 100).rounded())) %"
-        accessRow?.isHidden = RainOptions.scene != .screen || ScreenBackground.hasPermission || RainView.usesDesktopPicture
+        accessRow?.isHidden = RainOptions.scene != .screen || RainView.usesDesktopPicture
         fitWindow()
     }
 
@@ -665,7 +680,6 @@ final class RainOptionsSheet: NSObject {
         let granted = ScreenBackground.requestPermission()
         rainLog.info("screen recording request: granted=\(granted, privacy: .public)")
         if granted { updatePictureRows(); return }
-        accessNote.stringValue = "Turn on legacyScreenSaver under Screen & System Audio Recording, then start the screen saver again."
         fitWindow()
         for link in ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture",
                      "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"] {
@@ -725,6 +739,17 @@ final class RainOptionsSheet: NSObject {
 
     @objc private func close(_ sender: Any?) {
         dismiss()
+    }
+
+    /// The sheet is on a host window that never reached the screen. This process may not
+    /// show windows of its own (it is a view service), so end the sheet, which lets System
+    /// Settings carry on, and ask Rainscreen Wallpaper to show the options instead: its
+    /// options are handed to the screen saver anyway.
+    func handOverToApp() {
+        dismiss()
+        guard let url = URL(string: "rainscreen://options") else { return }
+        let opened = NSWorkspace.shared.open(url)
+        rainLog.info("asked Rainscreen Wallpaper for the options: \(opened, privacy: .public)")
     }
 
     private(set) var isDismissed = false

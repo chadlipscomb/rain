@@ -19,17 +19,21 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
     private var optionsOwner: ScreenSaverView?
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "Pause", action: #selector(togglePause(_:)), keyEquivalent: "")
-    private var paused = false
+    private var paused = UserDefaults.standard.bool(forKey: "WallpaperHidden")
+    private let launched = Date()
     private var generation = 0
 
     private let shareItem = NSMenuItem(title: "Use These Options for the Screen Saver", action: #selector(toggleShare(_:)), keyEquivalent: "")
     private static let shareKey = "ShareWithScreenSaver"
+    private let snapshotItem = NSMenuItem(title: "Show My Screen in the Screen Saver", action: #selector(toggleSnapshots(_:)), keyEquivalent: "")
+    private static let snapshotKey = "ShareSnapshots"
+    private let permissionItem = NSMenuItem(title: "Allow Screen Recording… (for your real wallpaper)", action: #selector(askPermission(_:)), keyEquivalent: "")
+    private var snapshotTimer: Timer?
+    private var lastSnapshot = Date.distantPast
+    private var screenSaverRunning = false
+    private var screenLocked = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: [Self.shareKey: true])
-        RainView.usesDesktopPicture = true
-        RainOptions.sharesWithScreenSaver = UserDefaults.standard.bool(forKey: Self.shareKey)
-        RainOptions.exportShared()
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = DropIcon.image(size: 18)
@@ -42,6 +46,8 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
         menu.addItem(pauseItem)
         menu.addItem(withTitle: "New Rain", action: #selector(reload(_:)), keyEquivalent: "r").target = self
         menu.addItem(withTitle: "Options…", action: #selector(showOptions(_:)), keyEquivalent: ",").target = self
+        permissionItem.target = self
+        menu.addItem(permissionItem)
         menu.addItem(.separator())
         let saverHeader = NSMenuItem(title: "Screen Saver", action: nil, keyEquivalent: "")
         saverHeader.isEnabled = false
@@ -49,6 +55,9 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Start Screen Saver", action: #selector(startScreenSaver(_:)), keyEquivalent: "s").target = self
         shareItem.target = self
         menu.addItem(shareItem)
+        snapshotItem.target = self
+        snapshotItem.toolTip = "Keeps a recent picture of your screen for the Last Screen scene. Needs Screen Recording permission."
+        menu.addItem(snapshotItem)
         menu.addItem(withTitle: "Screen Saver Settings…", action: #selector(openScreenSaverSettings(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         loginItem.target = self
@@ -58,6 +67,14 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(self, selector: #selector(saverStarted(_:)), name: Notification.Name("com.apple.screensaver.didstart"), object: nil)
+        dnc.addObserver(self, selector: #selector(saverStarted(_:)), name: Notification.Name("com.apple.screensaver.willstart"), object: nil)
+        dnc.addObserver(self, selector: #selector(saverEnded(_:)), name: Notification.Name("com.apple.screensaver.didstop"), object: nil)
+        dnc.addObserver(self, selector: #selector(locked(_:)), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        dnc.addObserver(self, selector: #selector(unlocked(_:)), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        updateSnapshotTimer()
 
         rebuild()
         let nc = NotificationCenter.default
@@ -92,7 +109,7 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
             w.backgroundColor = .black     // an empty clear window is not on screen yet, and has nothing below it
             w.setFrame(screen.frame, display: false)
             w.contentView = RainView(frame: NSRect(origin: .zero, size: screen.frame.size), isPreview: false)
-            w.orderFront(nil)
+            if !paused { w.orderFront(nil) }
             NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged(_:)),
                                                    name: NSWindow.didChangeOcclusionStateNotification, object: w)
             return w
@@ -131,11 +148,23 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
 
     @objc private func togglePause(_ sender: Any?) {
         paused.toggle()
+        UserDefaults.standard.set(paused, forKey: "WallpaperHidden")
         if paused {
             for w in windows { (w.contentView as? ScreenSaverView)?.stopAnimation(); w.orderOut(nil) }
         } else {
             rebuild()
         }
+    }
+
+    /// rainscreen://options — the screen saver asks for the options when System Settings
+    /// cannot show its own sheet. If that is what launched the app for the very first time,
+    /// nobody asked for a wallpaper: keep the rain hidden until it is switched on in the menu.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.contains(where: { $0.scheme == "rainscreen" }) else { return }
+        if -launched.timeIntervalSinceNow < 3, UserDefaults.standard.object(forKey: "WallpaperHidden") == nil, !paused {
+            togglePause(nil)
+        }
+        showOptions(nil)
     }
 
     @objc private func showOptions(_ sender: Any?) {
@@ -161,11 +190,69 @@ final class WallpaperController: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: Snapshots for the screen saver's Last Screen
+
+    private var sharesSnapshots: Bool { UserDefaults.standard.bool(forKey: Self.snapshotKey) }
+
+    @objc private func saverStarted(_ note: Notification) { screenSaverRunning = true }
+    @objc private func saverEnded(_ note: Notification) { screenSaverRunning = false }
+    @objc private func locked(_ note: Notification) { screenLocked = true }
+    @objc private func unlocked(_ note: Notification) { screenLocked = false }
+
+    /// Without Screen Recording the app cannot see the wallpaper under its own window and
+    /// uses the desktop picture's file, which is only a stand-in for dynamic wallpapers.
+    @objc private func askPermission(_ sender: Any?) {
+        if !ScreenBackground.requestPermission(),
+           let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func toggleSnapshots(_ sender: Any?) {
+        if sharesSnapshots {
+            UserDefaults.standard.set(false, forKey: Self.snapshotKey)
+            ScreenBackground.removeSharedSnapshots()
+        } else {
+            UserDefaults.standard.set(true, forKey: Self.snapshotKey)
+            if !ScreenBackground.hasPermission, !ScreenBackground.requestPermission() {
+                let alert = NSAlert()
+                alert.messageText = "Allow Screen Recording for Rainscreen Wallpaper"
+                alert.informativeText = "Turn on Rainscreen Wallpaper under Privacy & Security → Screen & System Audio Recording, then quit and reopen it. Until then the screen saver shows your desktop picture."
+                alert.addButton(withTitle: "Open Settings")
+                alert.addButton(withTitle: "Later")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn,
+                   let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+        updateSnapshotTimer()
+    }
+
+    private func updateSnapshotTimer() {
+        snapshotTimer?.invalidate()
+        snapshotTimer = nil
+        guard sharesSnapshots else { return }
+        snapshotTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.snapshotIfDue() }
+    }
+
+    /// The screen saver wants what was on screen just before it started. Nobody announces
+    /// that moment in time, so a snapshot is kept fresh while the Mac sits idle: one when
+    /// the keyboard and mouse have been quiet for 15 s, then one every 30 s until the
+    /// screen saver or the lock screen takes over.
+    private func snapshotIfDue() {
+        guard sharesSnapshots, !screenSaverRunning, !screenLocked, ScreenBackground.hasPermission else { return }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        guard idle >= 15, -lastSnapshot.timeIntervalSinceNow >= 30 else { return }
+        lastSnapshot = Date()
+        ScreenBackground.writeSharedSnapshots()
+    }
+
     @objc private func toggleShare(_ sender: Any?) {
         let on = !RainOptions.sharesWithScreenSaver
         UserDefaults.standard.set(on, forKey: Self.shareKey)
         RainOptions.sharesWithScreenSaver = on
-        RainOptions.exportShared()
     }
 
     @objc private func toggleLogin(_ sender: Any?) {
@@ -186,6 +273,8 @@ extension WallpaperController: NSMenuDelegate {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         pauseItem.title = paused ? "Show Rain" : "Hide Rain"
         shareItem.state = RainOptions.sharesWithScreenSaver ? .on : .off
+        snapshotItem.state = sharesSnapshots ? .on : .off
+        permissionItem.isHidden = ScreenBackground.hasPermission
     }
 }
 
@@ -248,6 +337,12 @@ enum DropIcon {
         return image
     }
 }
+
+// Set before anything can ask for a view or the options: a rainscreen:// link that launches
+// the app is delivered ahead of applicationDidFinishLaunching.
+UserDefaults.standard.register(defaults: ["ShareWithScreenSaver": true])
+RainView.usesDesktopPicture = true
+RainOptions.sharesWithScreenSaver = UserDefaults.standard.bool(forKey: "ShareWithScreenSaver")
 
 let app = NSApplication.shared
 let controller = WallpaperController()

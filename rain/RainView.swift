@@ -260,29 +260,34 @@ final class RainView: ScreenSaverView {
     /// changed) must not capture the screen saver's own picture.
     private var screenSnapshot: CGImage?
     private var screenSnapshotTaken = false
+    private var screenSnapshotFile: URL?
 
     /// The picture for the Last Screen and Custom Image scenes. Last Screen without a usable
     /// capture shows the custom image if there is one; with no picture at all the renderer
     /// falls back to the street.
     private func backdrop(for scene: RainScene) -> RainBackdrop? {
         guard scene.isPicture else { return nil }
-        if scene == .screen, Self.usesDesktopPicture, let screen = window?.screen ?? NSScreen.main,
-           let url = NSWorkspace.shared.desktopImageURL(for: screen),
-           FileManager.default.isReadableFile(atPath: url.path) {
-            var isFolder: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), !isFolder.boolValue {
-                return .file(url)
-            }
-        }
         if scene == .screen {
+            // the wallpaper itself: the desktop picture, straight from its file
+            // (with Screen Recording allowed, the snapshot below is the real one, dynamic
+            // wallpapers included; the file can be a stand-in for those)
+            if Self.usesDesktopPicture, !ScreenBackground.hasPermission,
+               let url = ScreenBackground.desktopPicture(for: window?.screen) { return .file(url) }
             if !screenSnapshotTaken {
                 screenSnapshotTaken = true
                 let display = displayID ?? CGMainDisplayID()
-                // the small preview sits inside System Settings: show the whole screen there
-                screenSnapshot = ScreenBackground.capture(display: display, below: isPreview ? nil : window)
-                rainLog.debug("screen snapshot: \(self.screenSnapshot.map { "\($0.width)x\($0.height)" } ?? "none", privacy: .public)")
+                if !Self.usesDesktopPicture, let shared = ScreenBackground.sharedSnapshot(for: display) {
+                    // left by Rainscreen Wallpaper, which may record the screen (this host may not)
+                    screenSnapshotFile = shared
+                } else {
+                    // the small preview sits inside System Settings: show the whole screen there
+                    screenSnapshot = ScreenBackground.capture(display: display, below: isPreview ? nil : window)
+                }
+                rainLog.debug("screen snapshot: \(self.screenSnapshotFile != nil ? "shared file" : self.screenSnapshot.map { "\($0.width)x\($0.height)" } ?? "none", privacy: .public)")
             }
+            if let screenSnapshotFile { return .file(screenSnapshotFile) }
             if let screenSnapshot { return .image(screenSnapshot) }
+            if let url = ScreenBackground.desktopPicture(for: window?.screen) { return .file(url) }
         }
         return RainOptions.customImage.map { .file($0) }
     }
@@ -294,6 +299,7 @@ final class RainView: ScreenSaverView {
         runSeed = nil
         screenSnapshot = nil
         screenSnapshotTaken = false
+        screenSnapshotFile = nil
     }
 
     private func applyOptionsChange(_ key: String) {
@@ -361,6 +367,23 @@ final class RainView: ScreenSaverView {
         // Scene and "different view on each display" rebuild the world: that is left to the
         // option's notification (see applyOptionsChange), which reaches every process, this
         // one included, so doing it here as well would rebuild twice.
+        // System Settings sometimes hands the host a window that never reaches the screen
+        // (after the Screen Saver panel was closed and opened again). A sheet begun on it is
+        // invisible and System Settings waits for it for ever. If the sheet has not appeared
+        // shortly after it was asked for, the menu bar app is asked to show the options instead.
+        // (The small preview in that panel stays black in the same situation; nothing a
+        // screen saver does can reach a window that is never shown.)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak sheet] in
+            guard let sheet, !sheet.isDismissed, Self.optionsSheet === sheet, !Self.usesDesktopPicture else { return }
+            // A sheet that works is visible, like the host window it hangs on; on a dead host
+            // neither is (the window server's own list cannot tell: it never shows this
+            // process's windows, they are drawn inside System Settings).
+            let window = sheet.window
+            let hostVisible = window.sheetParent?.occlusionState.contains(.visible) ?? false
+            guard !window.occlusionState.contains(.visible), !hostVisible else { return }
+            rainLog.info("options sheet never appeared on screen: handing over to Rainscreen Wallpaper")
+            sheet.handOverToApp()
+        }
         return sheet.window
     }
 }
